@@ -1,0 +1,197 @@
+#!/usr/bin/python3 -I
+"""Stage one verified board's next-boot display selection."""
+import argparse
+from contextlib import contextmanager
+from datetime import datetime
+import errno
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+
+DMI = Path('/sys/class/dmi/id')
+EFI = Path('/sys/firmware/efi/efivars')
+AC = Path('/sys/class/power_supply/AC0/online')
+STORE = Path('/var/lib/jiaolong-gpu-mode')
+GUID = '9f33f85c-13ca-4fd1-9c4a-96217722c593'
+VAR = EFI/f'OemMagicVariable-{GUID}'
+DOOR = EFI/f'OemMagicDoor-{GUID}'
+ATTR = bytes.fromhex('07000000')
+OFFSET = 102
+BASELINE = '8c2323031a0acd0c8e1c5951e4e69c4ff129681d156158afd6da571d02be80c3'
+DMI_MATCH = {'sys_vendor': 'MECHREVO', 'product_name': 'JIAOLONG Series',
+             'product_family': 'HPT_FP8', 'board_name': 'JIAOLONG Series-XxHP45xx-B2',
+             'bios_version': 'N.1.10MRO17', 'ec_firmware_release': '1.33'}
+MODE = {'hybrid': 0, 'discrete': 1}
+
+
+class ModeError(Exception):
+    pass
+
+
+def require(test, message):
+    if not test:
+        raise ModeError(message)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def changed(data, mode):
+    return data[:OFFSET] + bytes([mode]) + data[OFFSET+1:]
+
+
+def validate(data, door):
+    require(len(data) == 184 and data[:4] == ATTR, '固件变量长度或属性不匹配。')
+    require(door == ATTR + b'\x01', '固件模式写入条件未满足。')
+    require(data[OFFSET] in MODE.values(), '当前 EFI 模式不在本机已核对的两档内。')
+    require(digest(changed(data, 0)) == BASELINE,
+            '其他固件字段与本机基线不同。请使用 BIOS 菜单切换。')
+    return data[OFFSET]
+
+
+def command(*args):
+    out = subprocess.run(args, text=True, capture_output=True, check=True, timeout=5)
+    return out.stdout.strip()
+
+
+def immutable(path):
+    flags, *_ = command('/usr/bin/lsattr', '-d', '--', str(path)).split()
+    return 'i' in flags
+
+
+def set_immutable(path, state):
+    command('/usr/bin/chattr', '+i' if state else '-i', '--', str(path))
+    require(immutable(path) == state, '无法确认 EFI 变量的不可变标记。')
+
+
+def preflight():
+    require(all((DMI/k).read_text().strip() == v for k, v in DMI_MATCH.items()),
+            '不支持当前主板、BIOS 或 EC 版本。')
+    mount = command('/usr/bin/findmnt', '-n', '-o', 'FSTYPE,OPTIONS', '--mountpoint', str(EFI)).split()
+    require(len(mount) == 2 and mount[0] == 'efivarfs' and 'rw' in mount[1].split(','),
+            '没有可写的 efivarfs 挂载。')
+    require(AC.read_text().strip() == '1', '请接上电源后再设置。')
+    for p in (VAR, DOOR):
+        st = p.lstat()
+        require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and immutable(p),
+                'EFI 变量文件或不可变标记与预期不符。')
+    data, door = VAR.read_bytes(), DOOR.read_bytes()
+    return data, door, validate(data, door)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def backup(data, door):
+    dirname = Path(tempfile.mkdtemp(prefix=datetime.now().strftime('%Y%m%d-%H%M%S-'), dir=STORE))
+    for name, blob in (('variable.bin', data), ('door.bin', door)):
+        with (dirname/name).open('xb') as f:
+            f.write(blob)
+            f.flush()
+            os.fsync(f.fileno())
+        require((dirname/name).read_bytes() == blob, '固件变量备份校验失败。')
+    sync_dir(dirname)
+    sync_dir(STORE)
+    return dirname
+
+
+@contextmanager
+def lock():
+    STORE.mkdir(mode=0o700, exist_ok=True)
+    st = STORE.lstat()
+    require(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and st.st_mode & 0o077 == 0,
+            '备份目录的权限不符合预期。')
+    fd = os.open(STORE/'lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def write_blob(data):
+    fd = os.open(VAR, os.O_WRONLY | os.O_NOFOLLOW)
+    try:
+        require(os.write(fd, data) == len(data), 'EFI 写入长度不足。')
+        try:
+            os.fsync(fd)
+        except OSError as exc:
+            if exc.errno not in (errno.EINVAL, errno.EOPNOTSUPP):
+                raise
+    finally:
+        os.close(fd)
+
+
+def apply(before, door, after):
+    """Update the existing file only. Restore its flag even if a write fails."""
+    interrupted = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM, signal.SIGQUIT)
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, interrupted)
+    try:
+        require(VAR.read_bytes() == before and DOOR.read_bytes() == door,
+                '固件变量在确认后已变化。')
+        try:
+            set_immutable(VAR, False)
+            require(VAR.read_bytes() == before and DOOR.read_bytes() == door,
+                    '固件变量在写入前已变化。')
+            try:
+                write_blob(after)
+                require(VAR.read_bytes() == after and DOOR.read_bytes() == door,
+                        '固件变量写后校验失败。')
+            except (OSError, ModeError) as exc:
+                current = VAR.read_bytes()
+                if current == after and DOOR.read_bytes() == door:
+                    write_blob(before)
+                    current = VAR.read_bytes()
+                require(current == before,
+                        '无法确认原值。请先核对 BIOS 里的显示模式。')
+                raise ModeError(f'{exc} 原值已保留或恢复。') from exc
+        finally:
+            if not immutable(VAR):
+                set_immutable(VAR, True)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('plan', 'set'))
+    parser.add_argument('mode', choices=MODE)
+    parser.add_argument('--expect', help='SHA-256 of the value approved in the plan')
+    args = parser.parse_args(argv)
+    target = MODE[args.mode]
+    if args.action == 'plan':
+        data, _, current = preflight()
+        print(f'{current} {target} {digest(data)}')
+        return 0
+    require(os.geteuid() == 0, '更改下次启动模式需要管理员认证。')
+    with lock():
+        data, door, current = preflight()
+        require(args.expect == digest(data), '固件值与预览不同。请重新打开显卡模式面板。')
+        if current == target:
+            print('下次启动模式已经是此选项。')
+            return 0
+        saved = backup(data, door)
+        print(f'原始记录已备份到 {saved}', flush=True)
+        apply(data, door, changed(data, target))
+        print('已回读确认下次启动的模式。未重启。')
+        return 0
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except (ModeError, OSError, subprocess.SubprocessError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1)

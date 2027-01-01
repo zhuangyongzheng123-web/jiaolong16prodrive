@@ -1,0 +1,24 @@
+# Kernel build products
+*.o
+*.ko
+*.ko.*
+*.mod
+*.mod.c
+.*.cmd
+.tmp_versions/
+Module.symvers
+modules.order
+
+# Local files and diagnostics
+__pycache__/
+*.py[cod]
+*.log
+*.jsonl
+*~
+/acpi/
+/official/
+/sources/
+/tools/
+
+# Original local research and hardware diagnostics
+/.local-research/
