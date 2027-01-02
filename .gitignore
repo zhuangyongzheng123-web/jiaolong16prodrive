@@ -22,3 +22,6 @@ __pycache__/
 
 # Original local research and hardware diagnostics
 /.local-research/
+
+# Rust build products
+/panel/target/

@@ -3,7 +3,7 @@ Description=Jiaolong firmware mode on-screen display
 PartOf=graphical-session.target
 
 [Service]
-ExecStart=/usr/bin/python3 %h/.local/share/jiaolong-lab/mode_osd.py
+ExecStart=%h/.local/share/jiaolong-lab/jiaolong-panel --mode-osd
 Restart=on-failure
 RestartSec=3
 

@@ -1,6 +1,6 @@
 # 蛟龙 16 Pro Linux 驱动与控制面板
 
-面向机械革命蛟龙 16 Pro 潮玩版平台的社区项目。包含 Linux 内核模块 `jiaolong_ro`、GTK 3 控制面板和 Cinnamon 桌面集成。当前模块版本为 **0.13**。
+面向机械革命蛟龙 16 Pro 潮玩版平台的社区项目。包含 Linux 内核模块 `jiaolong_ro`、Rust 控制面板和 Cinnamon 桌面集成。当前模块版本为 **0.13**。
 
 ## 兼容性
 
@@ -24,17 +24,28 @@
 - 启动应用时指定核显或独显。可选的显卡模式工具可保存下次启动的混合或独显直连模式。
 - 提供前台应用与 Linux 电源档位联动、登录背光亮度、屏幕亮度调节和可选的 PipeWire 人声均衡。
 
-## 安装与使用
+## 控制面板
 
-在 Mint / Ubuntu 系发行版上安装依赖，并从仓库根目录运行脚本。
+`panel/` 是完整的 Rust 控制面板，覆盖原 Python/GTK 面板的全部功能：总览读数、电源模式与 CPU 频率上限、风扇测试、亮度 / 限充 / 键盘灯 / 摄像头 / Fn 锁、显卡 MUX 与选卡启动、渲染器检查、内核模块与诊断、应用联动、人声均衡、机身模式键 OSD 和命令行诊断。所有硬件读写、采样、状态逻辑、HTTP 服务和命令行都在 Rust 中完成，界面是内嵌的本地 Web 单页应用，默认用 Chrome 应用窗口打开，关闭窗口后服务自动退出。
 
 ```bash
-sudo apt install build-essential dkms "linux-headers-$(uname -r)"   python3-gi gir1.2-gtk-3.0 desktop-file-utils power-profiles-daemon
+cd panel
+./run.sh
+```
+
+`./run.sh --snapshot` 输出完整状态 JSON；`./run.sh --no-open --stay` 只启动本地服务；其余命令行参数与旧版面板对齐。详见 [panel/README.md](panel/README.md)。
+
+## 安装与使用
+
+在 Mint / Ubuntu 系发行版上安装依赖，并从仓库根目录运行脚本。构建控制面板需要 Rust 工具链（`cargo`），运行界面需要 Chrome / Chromium 或 Firefox。
+
+```bash
+sudo apt install build-essential dkms "linux-headers-$(uname -r)" desktop-file-utils power-profiles-daemon
 bash install-dkms.sh
 bash install-panel.sh
 ```
 
-应用菜单搜索 **蛟龙控制面板**，点击 **连接固件**。安装、加载模块和硬件设置可能需要本机管理员认证。启用了 Secure Boot 的系统需要按发行版流程注册 DKMS 签名密钥。更新内核后，DKMS 会在有配套头文件时尝试重建。
+`install-panel.sh` 会编译并安装 `~/.local/share/jiaolong-lab/jiaolong-panel`，创建应用菜单项、登录自启项和 `jiaolong-mode-osd.service`，并清理旧版 Python 面板文件。应用菜单搜索 **蛟龙控制面板**，点击 **连接固件**。安装、加载模块和硬件设置可能需要本机管理员认证。启用了 Secure Boot 的系统需要按发行版流程注册 DKMS 签名密钥。更新内核后，DKMS 会在有配套头文件时尝试重建。
 
 应用联动需要 Cinnamon X11、`xprop`（`x11-utils`）和 `wmctrl`。独显监控需要发行版提供的 NVIDIA 驱动和 `nvidia-smi`。已安装 `mesa-utils`、`vulkan-tools` 时可进一步检查 OpenGL 和 Vulkan 的选卡结果。
 
@@ -57,7 +68,7 @@ systemctl --user disable --now jiaolong-mode-osd.service
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/jiaolong-mode-osd.service"
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/jiaolong-extras.desktop"
 rm -f "$HOME/.local/share/applications/jiaolong-lab.desktop"
-rm -f "$HOME/.local/share/jiaolong-lab/"{jiaolong.py,extras.py,extras_ui.py,cpu_limit.py,mode_osd.py,LICENSE,voice-filter.conf}
+rm -rf "$HOME/.local/share/jiaolong-lab"
 systemctl --user daemon-reload
 ```
 
@@ -67,14 +78,15 @@ systemctl --user daemon-reload
 
 ```bash
 bash tests/check.sh
-for test in tests/test_{panel,cpu_limit,extras,gpu_mode,mode_osd}.py; do
-  /usr/bin/python3 "$test" || exit 1
-done
+/usr/bin/python3 tests/test_gpu_mode.py
+cargo test --manifest-path panel/Cargo.toml
+cargo clippy --manifest-path panel/Cargo.toml --all-targets -- -D warnings
+cargo fmt --manifest-path panel/Cargo.toml -- --check
 make -C "/lib/modules/$(uname -r)/build" M="$PWD/driver" W=1 modules
 ```
 
-上述测试可在普通用户权限下运行。 `tests/test_gpu_gui.py` 需要运行中的 GTK 桌面，测试会打开并取消对话框。
+上述测试可在普通用户权限下运行。
 
 ## 许可证与上游
 
-内核模块采用 GPL-2.0-or-later。GTK 面板的衍生代码沿用 MIT。原始版权声明和许可证文本随源码保留。详见[许可证与来源](docs/licenses.md)。
+内核模块采用 GPL-2.0-or-later。控制面板的硬件识别与采样逻辑衍生自 MIT 许可的 Python 面板，Rust 版本沿用 MIT。原始版权声明和许可证文本随源码保留。详见[许可证与来源](docs/licenses.md)。
