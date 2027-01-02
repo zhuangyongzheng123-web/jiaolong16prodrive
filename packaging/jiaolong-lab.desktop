@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=蛟龙控制面板
+Name[en]=Jiaolong Control Panel
+Comment=管理蛟龙的性能、键盘灯、屏幕和电池设置
+Comment[en]=Manage Jiaolong performance, keyboard lighting, display and battery settings
+Exec=/usr/bin/jiaolong-panel
+Icon=jiaolong-panel
+Terminal=false
+Categories=System;Monitor;
+Keywords=MECHREVO;Jiaolong;机械革命;蛟龙;
+StartupNotify=true
+StartupWMClass=JiaolongPanel

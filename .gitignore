@@ -25,3 +25,6 @@ __pycache__/
 
 # Rust build products
 /panel/target/
+
+# Release packages
+/dist/

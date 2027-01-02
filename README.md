@@ -22,6 +22,7 @@
 - `gpu/`：可选的显卡模式工具 `jiaolong-gpu-mode`
 - `tests/`：内核模块解码与显卡模式工具测试
 - `docs/`：兼容性实测与许可证说明
+- `packaging/`：`.deb` 和 AppImage 的打包脚本及桌面集成文件
 - `install-dkms.sh`、`install-panel.sh`、`install-gpu-mode.sh`、`autoload-driver.sh`：安装与开机加载脚本
 
 修改后建议运行：
@@ -56,6 +57,17 @@ cd panel
 `./run.sh --snapshot` 输出完整状态 JSON；`./run.sh --no-open --stay` 只启动本地服务；其余命令行参数与旧版面板对齐。详见 [panel/README.md](panel/README.md)。
 
 ## 安装与使用
+
+### 预编译安装包
+
+[GitHub Releases](https://github.com/zhuangyongzheng123-web/jiaolong16prodrive/releases/latest) 提供 Linux x86_64 控制面板安装包，需要 glibc 2.39 或更新版本。驱动仍通过源码中的 `install-dkms.sh` 安装。
+
+- **`.deb`**：运行 `sudo apt install ./jiaolong-panel_0.2.0_amd64.deb`，安装桌面菜单、登录联动和 Cinnamon 模式提示服务。
+- **AppImage**：运行 `chmod +x jiaolong-panel-0.2.0-x86_64.AppImage` 后双击或从终端启动；不安装登录自启或模式提示服务。
+
+维护者可运行 `bash packaging/build-packages.sh` 重新打包，产物位于 `dist/`。
+
+### 从源码安装
 
 在 Mint / Ubuntu 系发行版上安装依赖，并从仓库根目录运行脚本。构建控制面板需要 Rust 工具链（`cargo`），运行界面需要 Chrome / Chromium 或 Firefox。
 

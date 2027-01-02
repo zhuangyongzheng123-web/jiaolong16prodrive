@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=蛟龙桌面联动
+Exec=/usr/bin/jiaolong-panel --extras-daemon --login
+Terminal=false
+OnlyShowIn=X-Cinnamon;
