@@ -15,6 +15,26 @@
 
 模块同时核对机型、主板、BIOS、EC 和 ACPI 设备。固件更新或换机后，如果模块拒绝加载，请先验证兼容性。混合模式已通过实机唤醒测试。独显直连下挂起黑屏仍可复现。详见[实测与已知限制](docs/compatibility.md)。
 
+## 项目结构
+
+- `driver/`：C 内核模块 `jiaolong_ro`（DKMS 构建，当前版本 0.13）
+- `panel/`：Rust 控制面板（后端、内嵌 Web 界面、命令行、systemd 单元和测试）
+- `gpu/`：可选的显卡模式工具 `jiaolong-gpu-mode`
+- `tests/`：内核模块解码与显卡模式工具测试
+- `docs/`：兼容性实测与许可证说明
+- `install-dkms.sh`、`install-panel.sh`、`install-gpu-mode.sh`、`autoload-driver.sh`：安装与开机加载脚本
+
+修改后建议运行：
+
+```bash
+bash tests/check.sh
+/usr/bin/python3 tests/test_gpu_mode.py
+cargo test --manifest-path panel/Cargo.toml
+cargo clippy --manifest-path panel/Cargo.toml --all-targets -- -D warnings
+```
+
+改动面板后执行 `bash install-panel.sh` 重新安装；改动内核模块后执行 `bash install-dkms.sh` 重建并加载。
+
 ## 功能
 
 - 读取 CPU、GPU 温度和两路风扇转速。接电、固件均衡档且两路温度低于 65°C 时可运行 8 秒或 30 秒强冷测试，随后恢复自动调速。
